@@ -1,0 +1,935 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>WebAR Science: Co-op & Single-Player Circuit Adventure</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        p1Pink: '#ff007f',
+                        p2Cyan: '#00f3ff',
+                        p3Gold: '#ffd700',
+                        neonGreen: '#39ff14',
+                        darkSpace: '#0a0a1a'
+                    },
+                    fontFamily: {
+                        sans: ['Kanit', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+    
+    <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;600;700;800&display=swap" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        body {
+            background-color: #0a0a1a;
+            color: white;
+            overflow: hidden;
+            touch-action: none;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+        }
+        
+        .glass-panel {
+            background: rgba(15, 15, 30, 0.85);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.6);
+        }
+
+        .draggable {
+            cursor: grab;
+            user-select: none;
+            touch-action: none;
+            transition: transform 0.15s ease, box-shadow 0.2s ease;
+            z-index: 30;
+        }
+        
+        .dropzone {
+            border: 2px dashed rgba(255,255,255,0.35);
+            transition: all 0.3s ease;
+            background: rgba(0,0,0,0.35);
+        }
+        .dropzone.locked {
+            border-style: solid;
+            background: rgba(255, 255, 255, 0.15);
+        }
+
+        @keyframes floatIdle {
+            0%, 100% { transform: translateY(0px) rotate(0deg); }
+            50% { transform: translateY(-6px) rotate(1.5deg); }
+        }
+
+        .anim-idle {
+            animation: floatIdle 3s ease-in-out infinite;
+        }
+
+        .screen-divider-1 {
+            position: absolute;
+            left: 33.333%;
+            top: 0;
+            bottom: 0;
+            width: 2px;
+            background: linear-gradient(to bottom, transparent, rgba(255,0,127,0.5), transparent);
+            z-index: 15;
+            pointer-events: none;
+        }
+        .screen-divider-2 {
+            position: absolute;
+            left: 66.666%;
+            top: 0;
+            bottom: 0;
+            width: 2px;
+            background: linear-gradient(to bottom, transparent, rgba(0,243,255,0.5), transparent);
+            z-index: 15;
+            pointer-events: none;
+        }
+
+        .p1-bg-tint { background: linear-gradient(to right, rgba(255, 0, 127, 0.07), transparent); }
+        .p2-bg-tint { background: linear-gradient(to bottom, rgba(0, 243, 255, 0.06), transparent); }
+        .p3-bg-tint { background: linear-gradient(to left, rgba(255, 215, 0, 0.07), transparent); }
+
+        #game-canvas {
+            position: absolute;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            z-index: 10;
+            pointer-events: none;
+        }
+        
+        #dom-layer {
+            position: absolute;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            z-index: 20;
+        }
+    </style>
+</head>
+<body>
+
+    <video id="webcam" class="hidden" autoplay playsinline></video>
+    <canvas id="game-canvas"></canvas>
+
+    <div id="dom-layer" class="w-full h-full relative">
+        
+        <!-- Start Screen -->
+        <div id="start-screen" class="absolute inset-0 flex flex-col items-center justify-center z-50 glass-panel p-4">
+            <div class="text-center animate-float p-6 md:p-10 rounded-3xl bg-black/75 border border-white/20 max-w-3xl w-full">
+                <div class="inline-block px-4 py-1 rounded-full bg-neonGreen/20 text-neonGreen font-bold text-xs md:text-sm mb-3 border border-neonGreen/30">
+                    ⚡ WebAR Science Circuit Game
+                </div>
+                <h1 class="text-2xl md:text-5xl font-extrabold mb-3 text-transparent bg-clip-text bg-gradient-to-r from-p1Pink via-p2Cyan to-p3Gold drop-shadow-lg">
+                    AR Circuit ต่อวงจรไฟฟ้าวิทยาศาสตร์
+                </h1>
+                <h2 class="text-base md:text-xl text-white font-semibold mb-5">เลือกโหมดจำนวนผู้เล่นเพื่อเริ่มภารกิจ</h2>
+                
+                <!-- Player Mode Selection Buttons -->
+                <div class="flex flex-wrap justify-center gap-3 md:gap-4 mb-6">
+                    <button id="btn-select-1p" onclick="selectPlayerMode(1)" class="px-5 py-2.5 md:px-6 md:py-3 rounded-2xl glass-panel border-2 border-p1Pink font-bold text-white text-xs md:text-sm hover:scale-105 transition-all flex items-center gap-2">
+                        <span>👤</span> เล่นคนเดียว (1 Player)
+                    </button>
+                    <button id="btn-select-2p" onclick="selectPlayerMode(2)" class="px-5 py-2.5 md:px-6 md:py-3 rounded-2xl glass-panel border-2 border-p2Cyan font-bold text-white text-xs md:text-sm hover:scale-105 transition-all flex items-center gap-2">
+                        <span>👥</span> เล่น 2 คน
+                    </button>
+                    <button id="btn-select-3p" onclick="selectPlayerMode(3)" class="px-5 py-2.5 md:px-6 md:py-3 rounded-2xl glass-panel border-2 border-neonGreen font-bold text-white text-xs md:text-sm hover:scale-105 transition-all flex items-center gap-2 bg-neonGreen/20 shadow-[0_0_15px_rgba(57,255,20,0.4)]">
+                        <span>👨‍👦‍👦</span> เล่น 3 คน
+                    </button>
+                </div>
+
+                <!-- Avatar Selection Container -->
+                <div id="avatar-container" class="grid grid-cols-3 gap-3 md:gap-4 mb-6 transition-all duration-300">
+                    <div id="p1-avatar-card" class="p-3 glass-panel rounded-2xl border-t-4 border-p1Pink">
+                        <div class="w-10 h-10 md:w-12 md:h-12 rounded-full bg-p1Pink/30 border-2 border-p1Pink mx-auto flex items-center justify-center font-bold text-p1Pink text-base md:text-lg mb-1 shadow-[0_0_12px_#ff007f]">P1</div>
+                        <p id="p1-label-text" class="font-bold text-p1Pink text-xs">ผู้เล่น 1 (ฝั่งซ้าย)</p>
+                    </div>
+                    <div id="p2-avatar-card" class="p-3 glass-panel rounded-2xl border-t-4 border-p2Cyan">
+                        <div class="w-10 h-10 md:w-12 md:h-12 rounded-full bg-p2Cyan/30 border-2 border-p2Cyan mx-auto flex items-center justify-center font-bold text-p2Cyan text-base md:text-lg mb-1 shadow-[0_0_12px_#00f3ff]">P2</div>
+                        <p id="p2-label-text" class="font-bold text-p2Cyan text-xs">ผู้เล่น 2 (กลาง)</p>
+                    </div>
+                    <div id="p3-avatar-card" class="p-3 glass-panel rounded-2xl border-t-4 border-p3Gold">
+                        <div class="w-10 h-10 md:w-12 md:h-12 rounded-full bg-p3Gold/30 border-2 border-p3Gold mx-auto flex items-center justify-center font-bold text-p3Gold text-base md:text-lg mb-1 shadow-[0_0_12px_#ffd700]">P3</div>
+                        <p id="p3-label-text" class="font-bold text-p3Gold text-xs">ผู้เล่น 3 (ฝั่งขวา)</p>
+                    </div>
+                </div>
+
+                <p class="text-xs md:text-sm text-gray-300 mb-6 leading-relaxed">
+                    ใช้นิ้วจีบ (Pinch) หรือลากเมาส์จับชิ้นส่วนไปวางในช่องที่ถูกต้อง <br class="hidden md:inline">
+                    เมื่อต่อถูกต้องครบทุกอุปกรณ์ จะผ่านเข้าสู่บทเรียนถัดไป!
+                </p>
+                
+                <button id="btn-start" class="px-8 py-3 md:px-10 md:py-3.5 bg-gradient-to-r from-neonGreen to-emerald-400 text-black rounded-full text-lg md:text-2xl font-black hover:scale-105 transition-transform shadow-[0_0_25px_rgba(57,255,20,0.6)]">
+                    🚀 เริ่มภารกิจ
+                </button>
+            </div>
+        </div>
+
+        <div id="hud" class="absolute top-0 left-0 w-full p-3 md:p-4 flex justify-between items-center z-40 hidden pointer-events-none">
+            <div id="hud-p1-box" class="glass-panel px-3 py-1.5 md:px-5 md:py-2 rounded-xl text-center border-t-4 border-p1Pink pointer-events-auto">
+                <div class="text-[10px] md:text-xs text-p1Pink font-bold uppercase tracking-wider">Player 1</div>
+                <div class="text-lg md:text-2xl font-black text-white" id="score-p1">0</div>
+            </div>
+
+            <div class="glass-panel px-4 py-2 rounded-2xl flex flex-col items-center pointer-events-auto border border-neonGreen/40 shadow-[0_0_15px_rgba(57,255,20,0.2)] max-w-xs md:max-w-md mx-2">
+                <div class="text-white font-black text-xs md:text-lg text-center" id="level-title">ด่านที่ 1</div>
+                <div class="text-[10px] md:text-xs text-neonGreen font-semibold text-center" id="level-objective">เป้าหมาย</div>
+                
+                <div class="w-full bg-gray-800 h-2 md:h-2.5 rounded-full mt-1.5 md:mt-2 overflow-hidden border border-white/20">
+                    <div id="team-progress-bar" class="h-full bg-gradient-to-r from-p1Pink via-p2Cyan to-p3Gold transition-all duration-300 w-0"></div>
+                </div>
+                <div class="flex justify-between w-full text-[9px] md:text-[10px] text-gray-300 mt-1">
+                    <span>ความคืบหน้า</span>
+                    <span id="time-display" class="font-mono text-yellow-300">⏱️ 00:00</span>
+                </div>
+            </div>
+
+            <div class="flex gap-2">
+                <div id="hud-p2-box" class="glass-panel px-3 py-1.5 md:px-4 md:py-2 rounded-xl text-center border-t-4 border-p2Cyan pointer-events-auto">
+                    <div class="text-[10px] md:text-xs text-p2Cyan font-bold uppercase">P2</div>
+                    <div class="text-lg md:text-2xl font-black text-white" id="score-p2">0</div>
+                </div>
+                <div id="hud-p3-box" class="glass-panel px-3 py-1.5 md:px-4 md:py-2 rounded-xl text-center border-t-4 border-p3Gold pointer-events-auto">
+                    <div class="text-[10px] md:text-xs text-p3Gold font-bold uppercase">P3</div>
+                    <div class="text-lg md:text-2xl font-black text-white" id="score-p3">0</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Controls (Bottom Center) -->
+        <div id="controls" class="absolute bottom-3 left-1/2 transform -translate-x-1/2 z-40 hidden pointer-events-auto flex flex-col items-center">
+            <button id="btn-audio" class="glass-panel px-4 py-1.5 rounded-full text-xs font-semibold hover:bg-white hover:text-black transition shadow-md">
+                🔊 เสียง: เปิด
+            </button>
+            <div id="tracking-status" class="mt-1.5 text-center text-[10px] md:text-xs px-3 py-1 rounded-full bg-yellow-600 text-white shadow-lg">
+                กำลังเตรียมกล้อง AR...
+            </div>
+        </div>
+
+        <div id="game-area" class="absolute inset-0 pt-20 pb-12 hidden flex-row relative w-full h-full">
+            <div id="divider-1" class="screen-divider-1"></div>
+            <div id="divider-2" class="screen-divider-2"></div>
+            
+            <div id="area-p1" class="h-full p1-bg-tint flex flex-col items-center justify-center relative px-1 md:px-4"></div>
+            <div id="area-p2" class="h-full p2-bg-tint flex flex-col items-center justify-center relative px-1 md:px-4"></div>
+            <div id="area-p3" class="h-full p3-bg-tint flex flex-col items-center justify-center relative px-1 md:px-4"></div>
+        </div>
+
+        <!-- Knowledge Summary Modal -->
+        <div id="summary-modal" class="absolute inset-0 flex items-center justify-center z-50 glass-panel hidden opacity-0 transition-opacity duration-300 p-4">
+            <div class="bg-black/90 p-6 md:p-8 rounded-3xl border-2 border-neonGreen shadow-[0_0_40px_rgba(57,255,20,0.4)] max-w-2xl text-center relative overflow-hidden">
+                <div class="absolute top-0 left-0 w-full h-2 bg-gradient-to-r from-p1Pink via-p2Cyan to-p3Gold"></div>
+                <div class="inline-block px-4 py-1 rounded-full bg-neonGreen/20 text-neonGreen font-bold text-xs mb-2 border border-neonGreen/30">
+                    ✅ ผ่านด่านสำเร็จ!
+                </div>
+                <h2 class="text-2xl md:text-4xl font-extrabold text-white mb-2">💡 สรุปความรู้ประจำด่าน</h2>
+                <h3 id="summary-level-title" class="text-base md:text-lg text-yellow-400 font-bold mb-4">ด่านที่ 1</h3>
+                
+                <div id="summary-content" class="text-xs md:text-base text-gray-200 mb-6 leading-relaxed bg-white/5 p-4 rounded-2xl border border-white/10 text-left space-y-2">
+                </div>
+                
+                <button id="btn-next-level" class="px-8 py-3 bg-gradient-to-r from-neonGreen to-emerald-400 text-black rounded-full text-lg md:text-xl font-bold hover:scale-105 transition-transform shadow-[0_0_20px_rgba(57,255,20,0.5)]">
+                    ลุยด่านต่อไป ➔
+                </button>
+            </div>
+        </div>
+
+        <!-- Toast Feedback -->
+        <div id="toast" class="absolute top-20 left-1/2 transform -translate-x-1/2 glass-panel px-6 py-2.5 rounded-full text-xs md:text-base font-bold transition-opacity duration-300 opacity-0 z-50 pointer-events-none">
+            ข้อความแจ้งเตือน
+        </div>
+
+        <!-- Final Game Over Screen -->
+        <div id="end-screen" class="absolute inset-0 flex flex-col items-center justify-center z-50 glass-panel hidden p-4">
+            <div class="text-center p-6 md:p-10 bg-black/85 rounded-3xl max-w-3xl border border-white/30 relative overflow-hidden w-full">
+                <h1 class="text-2xl md:text-5xl font-extrabold mb-2 text-white relative z-10">🏆 สรุปผลภารกิจ 🏆</h1>
+                <h2 class="text-xl md:text-3xl font-black mb-6 text-transparent bg-clip-text bg-gradient-to-r from-neonGreen via-p2Cyan to-p3Gold relative z-10">
+                    ผ่านภารกิจสำเร็จทุกด่าน!
+                </h2>
+                
+                <div id="mvp-banner" class="mb-6 p-4 rounded-2xl glass-panel border-2 border-p3Gold bg-p3Gold/10 animate-bounce relative z-10">
+                    <div class="text-xs text-p3Gold font-bold uppercase tracking-widest">🌟 ผู้เล่นทรงคุณค่า (MVP Player)</div>
+                    <div id="mvp-name" class="text-2xl font-black text-white mt-1">Player 1</div>
+                </div>
+
+                <div id="podium-grid" class="grid grid-cols-3 gap-3 md:gap-6 mb-8 relative z-10">
+                    <div id="podium-p1" class="bg-black/60 p-3 md:p-5 rounded-2xl border-t-8 border-p1Pink flex flex-col items-center">
+                        <div id="podium-p1-title" class="text-p1Pink font-bold text-xs md:text-sm">Player 1</div>
+                        <div class="text-2xl md:text-4xl font-black text-white my-1" id="final-score-p1">0</div>
+                        <div class="text-[10px] text-gray-400">คะแนนสะสม</div>
+                    </div>
+                    <div id="podium-p2" class="bg-black/60 p-3 md:p-5 rounded-2xl border-t-8 border-p2Cyan flex flex-col items-center">
+                        <div class="text-p2Cyan font-bold text-xs md:text-sm">Player 2</div>
+                        <div class="text-2xl md:text-4xl font-black text-white my-1" id="final-score-p2">0</div>
+                        <div class="text-[10px] text-gray-400">คะแนนสะสม</div>
+                    </div>
+                    <div id="podium-p3" class="bg-black/60 p-3 md:p-5 rounded-2xl border-t-8 border-p3Gold flex flex-col items-center">
+                        <div class="text-p3Gold font-bold text-xs md:text-sm">Player 3</div>
+                        <div class="text-2xl md:text-4xl font-black text-white my-1" id="final-score-p3">0</div>
+                        <div class="text-[10px] text-gray-400">คะแนนสะสม</div>
+                    </div>
+                </div>
+
+                <div class="flex justify-around bg-white/5 p-3 rounded-xl mb-6 text-xs md:text-sm text-gray-300 relative z-10">
+                    <div>คะแนนรวม: <span id="final-team-score" class="font-bold text-neonGreen">0</span> แต้ม</div>
+                    <div>เวลารวมที่ใช้: <span id="final-team-time" class="font-mono text-yellow-300">00:00</span></div>
+                </div>
+
+                <button id="btn-restart" class="px-8 py-3.5 bg-white text-black rounded-full text-lg md:text-xl font-bold hover:scale-105 transition-transform relative z-10 shadow-lg">
+                    🔄 เล่นอีกครั้ง
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        var selectedPlayerCount = 3;
+
+        var componentsData = [
+            { id: 'battery', name: 'แบตเตอรี่', func: 'แหล่งจ่ายพลังงาน', imgSrc: 'https://lh3.googleusercontent.com/d/1qoeGVUehjbYS7kmDDpV7O21HXaty-gAW' },
+            { id: 'wire', name: 'สายไฟ', func: 'นำกระแสไฟฟ้า', imgSrc: 'https://lh3.googleusercontent.com/d/12B1Jx4xCe-eTeCzThODMXmUXx2ZDW1ZH' },
+            { id: 'bulb', name: 'หลอดไฟ', func: 'เปลี่ยนไฟฟ้าเป็นแสง', imgSrc: 'https://lh3.googleusercontent.com/d/1lHxzwbnOd4Jan-j39FNDQj-hMCPiQriJ' },
+            { id: 'switch', name: 'สวิตช์ไฟ', func: 'เปิด/ปิดวงจรไฟฟ้า', imgSrc: 'https://lh3.googleusercontent.com/d/11s7SYFsxI_Jc0HzeWswReQSxiet9-1pP' }
+        ];
+
+        var levelsData = [
+            { 
+                id: 1, 
+                type: 'identify', 
+                title: 'ด่านที่ 1: รู้จักชื่ออุปกรณ์ไฟฟ้า', 
+                objective: 'ลากป้ายชื่ออุปกรณ์ไปวางที่ช่องให้อุปกรณ์ถูกต้อง!', 
+                summaryHtml: `
+                    <p class="text-neonGreen font-bold mb-1">⚡ ส่วนประกอบหลักของวงจรไฟฟ้า:</p>
+                    <ul class="list-disc list-inside space-y-1">
+                        <li><b>แบตเตอรี่ (Battery):</b> ทำหน้าที่เป็นแหล่งกำเนิดพลังงานไฟฟ้า</li>
+                        <li><b>สายไฟ (Wire):</b> เป็นตัวนำไฟฟ้าให้กระแสไหลผ่าน</li>
+                        <li><b>หลอดไฟ (Bulb):</b> เป็นอุปกรณ์เปลี่ยนพลังงานไฟฟ้าเป็นแสงสว่าง</li>
+                        <li><b>สวิตช์ (Switch):</b> คอยควบคุมการเปิด-ปิดการไหลของกระแสไฟฟ้า</li>
+                    </ul>
+                ` 
+            },
+            { 
+                id: 2, 
+                type: 'function', 
+                title: 'ด่านที่ 2: หน้าที่ของอุปกรณ์', 
+                objective: 'จับคู่คำอธิบายหน้าที่ของอุปกรณ์ไฟฟ้าให้ถูกต้อง!',
+                summaryHtml: `
+                    <p class="text-neonGreen font-bold mb-1">💡 หลักการทำงานของวงจรไฟฟ้า:</p>
+                    <p>- เมื่ออุปกรณ์ต่อครบวงจร กระแสไฟฟ้าจะไหลจาก <b>ขั้วบวก (+)</b> ของแบตเตอรี่ ผ่านสายไฟ สวิตช์ หลอดไฟ และกลับเข้าสู่ <b>ขั้วลบ (-)</b></p>
+                    <p>- หากขาดอุปกรณ์ชิ้นใดชิ้นหนึ่ง กระแสไฟฟ้าจะไม่สามารถไหลได้สมบูรณ์!</p>
+                ` 
+            },
+            { 
+                id: 3, 
+                type: 'simulate', 
+                title: 'ด่านที่ 3: รวมพลังสร้างวงจรปิด (Close Circuit)', 
+                objective: 'นำชิ้นส่วนประกอบลงในพิมพ์เขียววงจรให้ครบสมบูรณ์!',
+                summaryHtml: `
+                    <p class="text-neonGreen font-bold mb-1">🎉 วงจรปิด vs วงจรเปิด:</p>
+                    <p><b>1. วงจรปิด (Closed Circuit):</b> สวิตช์ปิดอยู่ กระแสไฟฟ้าไหลครบวงจรทำให้หลอดไฟ <u>สว่าง</u></p>
+                    <p><b>2. วงจรเปิด (Open Circuit):</b> สวิตช์ถูกเปิดออก หรือสายไฟขาด กระแสไฟฟ้าไหลไม่ครบทำให้หลอดไฟ <u>ดับ</u></p>
+                ` 
+            }
+        ];
+
+        var players = [
+            { id: 'p1', name: 'Player 1', color: '#ff007f', score: 0, itemsPlaced: 0, x: -100, y: -100, isPinched: false, draggedEl: null, dragOffset: {x:0, y:0} },
+            { id: 'p2', name: 'Player 2', color: '#00f3ff', score: 0, itemsPlaced: 0, x: -100, y: -100, isPinched: false, draggedEl: null, dragOffset: {x:0, y:0} },
+            { id: 'p3', name: 'Player 3', color: '#ffd700', score: 0, itemsPlaced: 0, x: -100, y: -100, isPinched: false, draggedEl: null, dragOffset: {x:0, y:0} }
+        ];
+
+        var gameState = { currentLevelIndex: 0, startTime: 0, elapsedTime: 0, timerInterval: null, levelActive: false };
+        var arActive = false;
+        var camera = null;
+        var particles = [];
+
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        let isBgmEnabled = true;
+        let bgmInterval = null;
+
+        function playSound(type) {
+            if (!isBgmEnabled || audioCtx.state === 'suspended') return;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.connect(gain); gain.connect(audioCtx.destination);
+            const now = audioCtx.currentTime;
+            
+            switch(type) {
+                case 'grab':
+                    osc.type = 'sine'; osc.frequency.setValueAtTime(500, now);
+                    osc.frequency.exponentialRampToValueAtTime(750, now + 0.08);
+                    gain.gain.setValueAtTime(0.15, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.08);
+                    osc.start(now); osc.stop(now + 0.08); break;
+                case 'drop':
+                    osc.type = 'triangle'; osc.frequency.setValueAtTime(280, now);
+                    osc.frequency.exponentialRampToValueAtTime(140, now + 0.12);
+                    gain.gain.setValueAtTime(0.15, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.12);
+                    osc.start(now); osc.stop(now + 0.12); break;
+                case 'success':
+                    osc.type = 'sine'; osc.frequency.setValueAtTime(523.25, now); osc.frequency.setValueAtTime(659.25, now + 0.08);
+                    gain.gain.setValueAtTime(0.2, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.25);
+                    osc.start(now); osc.stop(now + 0.25); break;
+                case 'win-round':
+                    [523.25, 659.25, 783.99, 1046.50].forEach((freq, i) => {
+                        const o = audioCtx.createOscillator(); const g = audioCtx.createGain();
+                        o.connect(g); g.connect(audioCtx.destination); o.frequency.value = freq;
+                        g.gain.setValueAtTime(0.12, now + (i*0.08)); g.gain.exponentialRampToValueAtTime(0.01, now + (i*0.08) + 0.25);
+                        o.start(now + (i*0.08)); o.stop(now + (i*0.08) + 0.25);
+                    }); break;
+                case 'fail':
+                    osc.type = 'sawtooth'; osc.frequency.setValueAtTime(160, now); osc.frequency.exponentialRampToValueAtTime(90, now + 0.2);
+                    gain.gain.setValueAtTime(0.25, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.2);
+                    osc.start(now); osc.stop(now + 0.2); break;
+            }
+        }
+
+        function startBGM() {
+            if (!isBgmEnabled) return;
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            if (bgmInterval) clearInterval(bgmInterval);
+            const notes = [261.63, 329.63, 392.00, 523.25];
+            let noteIdx = 0;
+            bgmInterval = setInterval(() => {
+                if(!isBgmEnabled) return;
+                const osc = audioCtx.createOscillator(); const gain = audioCtx.createGain();
+                osc.connect(gain); gain.connect(audioCtx.destination); osc.type = 'sine'; osc.frequency.value = notes[noteIdx];
+                const now = audioCtx.currentTime; gain.gain.setValueAtTime(0, now);
+                gain.gain.linearRampToValueAtTime(0.03, now + 0.05); gain.gain.linearRampToValueAtTime(0, now + 0.35);
+                osc.start(now); osc.stop(now + 0.35); noteIdx = (noteIdx + 1) % notes.length;
+            }, 350);
+        }
+
+        document.getElementById('btn-audio').addEventListener('click', (e) => {
+            isBgmEnabled = !isBgmEnabled; e.target.innerText = isBgmEnabled ? '🔊 เสียง: เปิด' : '🔇 เสียง: ปิด';
+            if (isBgmEnabled) startBGM(); else clearInterval(bgmInterval);
+        });
+
+        const canvas = document.getElementById('game-canvas');
+        const ctx = canvas.getContext('2d');
+        const videoElement = document.getElementById('webcam');
+        
+        window.addEventListener('resize', () => {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        });
+
+        const shuffle = (array) => [...array].sort(() => Math.random() - 0.5);
+        
+        function formatTime(seconds) {
+            const m = Math.floor(seconds / 60).toString().padStart(2, '0');
+            const s = (seconds % 60).toString().padStart(2, '0');
+            return `${m}:${s}`;
+        }
+
+        function showToast(message, type = 'normal') {
+            const toast = document.getElementById('toast');
+            toast.innerText = message;
+            toast.className = `absolute top-20 left-1/2 transform -translate-x-1/2 glass-panel px-6 py-2.5 rounded-full text-xs md:text-base font-bold transition-opacity duration-300 z-50 pointer-events-none opacity-100 ${type === 'error' ? 'text-red-400 border-red-500' : 'text-neonGreen border-neonGreen'}`;
+            setTimeout(() => { toast.classList.replace('opacity-100', 'opacity-0'); }, 2000);
+        }
+
+        function updateScore(pIdx, points) {
+            players[pIdx].score += points;
+            const el = document.getElementById(`score-${players[pIdx].id}`);
+            if (el) {
+                el.innerText = players[pIdx].score;
+                el.parentElement.classList.add('scale-110');
+                setTimeout(() => el.parentElement.classList.remove('scale-110'), 200);
+            }
+            updateTeamProgress();
+        }
+
+        function updateTeamProgress() {
+            let activePlayers = players.slice(0, selectedPlayerCount);
+            let totalPlaced = activePlayers.reduce((sum, p) => sum + p.itemsPlaced, 0);
+            let targetTotal = selectedPlayerCount === 1 ? 4 : (selectedPlayerCount * 2);
+            let pct = Math.min(100, Math.round((totalPlaced / targetTotal) * 100));
+            document.getElementById('team-progress-bar').style.width = `${pct}%`;
+        }
+
+        function renderComponentImage(imgSrc, width = 70, height = 50) {
+            return `<img src="${imgSrc}" style="width: ${width}px; height: ${height}px; object-fit: contain;" class="anim-idle drop-shadow-[0_0_12px_rgba(255,255,255,0.4)] pointer-events-none" draggable="false" alt="Component" />`;
+        }
+
+        function generatePlayerBoard(player, level) {
+            let html = '';
+            let pCompIndices = [];
+            
+            if (selectedPlayerCount === 1) {
+                pCompIndices = [0, 1, 2, 3];
+            } else if (selectedPlayerCount === 2) {
+                pCompIndices = player.id === 'p1' ? [0, 1] : [2, 3];
+            } else {
+                pCompIndices = player.id === 'p1' ? [0, 1] : (player.id === 'p2' ? [2, 3] : [0, 2]);
+            }
+            
+            let pComps = pCompIndices.map(i => componentsData[i]);
+            let shuffledDrags = shuffle([...pComps]);
+
+            if (level.type === 'identify' || level.type === 'function') {
+                const isSingle = selectedPlayerCount === 1;
+                const gridClass = isSingle ? 'grid grid-cols-2 gap-3 w-full max-w-md' : 'flex flex-col items-center gap-3 w-full max-w-[180px]';
+                
+                html += `<div class="${gridClass}">`;
+                pComps.forEach(comp => {
+                    html += `
+                        <div class="flex flex-col items-center w-full">
+                            <div class="w-16 h-12 md:w-20 md:h-16 rounded-2xl bg-white/10 p-1 flex items-center justify-center mb-1 border border-white/20 shadow-inner overflow-hidden">
+                                ${renderComponentImage(comp.imgSrc, 60, 40)}
+                            </div>
+                            <div id="${player.id}-drop-${comp.id}" data-target-id="${comp.id}" data-owner="${player.id}" class="dropzone w-full h-8 md:h-10 rounded-xl flex items-center justify-center text-[10px] text-gray-400">
+                                วางที่นี่
+                            </div>
+                        </div>
+                    `;
+                });
+                
+                const dragGridClass = isSingle ? 'grid grid-cols-2 gap-2.5 w-full max-w-md mt-4' : 'flex flex-col items-center gap-2.5 w-full max-w-[180px] mt-4';
+                html += `</div><div class="${dragGridClass}">`;
+                shuffledDrags.forEach(comp => {
+                    const text = level.type === 'identify' ? comp.name : comp.func;
+                    html += `
+                        <div id="${player.id}-drag-${comp.id}" data-id="${comp.id}" data-owner="${player.id}" class="draggable relative w-full glass-panel py-2 px-2 rounded-xl font-bold text-[11px] md:text-xs text-center shadow-lg border" style="border-color: ${player.color}; color: ${player.color};">
+                            ${text}
+                        </div>
+                    `;
+                });
+                html += `</div>`;
+
+            } else if (level.type === 'simulate') {
+                if (selectedPlayerCount === 1) {
+                    html += `
+                        <div class="relative w-[280px] h-[180px] md:w-[340px] md:h-[220px] border-2 border-dashed border-gray-500 rounded-2xl bg-black/40 flex items-center justify-center mb-4 p-2 overflow-hidden">
+                            <div class="absolute top-1 text-gray-400 font-bold text-[9px] uppercase tracking-widest">Blueprint Circuit</div>
+                            <div class="absolute bg-gray-600 h-[2px] w-[70%] top-[25%] left-[15%]"></div>
+                            <div class="absolute bg-gray-600 h-[2px] w-[70%] bottom-[25%] left-[15%]"></div>
+                            <div class="absolute bg-gray-600 w-[2px] h-[50%] top-[25%] left-[15%]"></div>
+                            <div class="absolute bg-gray-600 w-[2px] h-[50%] top-[25%] right-[15%]"></div>
+
+                            <div id="${player.id}-drop-${pComps[0].id}" data-target-id="${pComps[0].id}" data-owner="${player.id}" class="dropzone absolute top-[10%] left-[25%] transform -translate-x-1/2 w-12 h-12 md:w-14 md:h-14 bg-gray-800/80 rounded-xl flex items-center justify-center text-[8px] text-center text-gray-400">
+                                ${pComps[0].name}
+                            </div>
+                            <div id="${player.id}-drop-${pComps[1].id}" data-target-id="${pComps[1].id}" data-owner="${player.id}" class="dropzone absolute top-[10%] right-[25%] transform translate-x-1/2 w-12 h-12 md:w-14 md:h-14 bg-gray-800/80 rounded-xl flex items-center justify-center text-[8px] text-center text-gray-400">
+                                ${pComps[1].name}
+                            </div>
+                            <div id="${player.id}-drop-${pComps[2].id}" data-target-id="${pComps[2].id}" data-owner="${player.id}" class="dropzone absolute bottom-[10%] left-[25%] transform -translate-x-1/2 w-12 h-12 md:w-14 md:h-14 bg-gray-800/80 rounded-xl flex items-center justify-center text-[8px] text-center text-gray-400">
+                                ${pComps[2].name}
+                            </div>
+                            <div id="${player.id}-drop-${pComps[3].id}" data-target-id="${pComps[3].id}" data-owner="${player.id}" class="dropzone absolute bottom-[10%] right-[25%] transform translate-x-1/2 w-12 h-12 md:w-14 md:h-14 bg-gray-800/80 rounded-xl flex items-center justify-center text-[8px] text-center text-gray-400">
+                                ${pComps[3].name}
+                            </div>
+                        </div>
+                        <div class="flex gap-2 justify-center w-full max-w-md">
+                    `;
+                } else {
+                    html += `
+                        <div class="relative w-[150px] h-[160px] md:w-[190px] md:h-[200px] border-2 border-dashed border-gray-500 rounded-2xl bg-black/40 flex items-center justify-center mb-4 p-2 overflow-hidden">
+                            <div class="absolute top-1 text-gray-400 font-bold text-[9px] uppercase tracking-widest">Blueprint (${player.name})</div>
+                            <div class="absolute bg-gray-600 h-[2px] w-[70%] top-[25%] left-[15%]"></div>
+                            <div class="absolute bg-gray-600 h-[2px] w-[70%] bottom-[25%] left-[15%]"></div>
+                            <div class="absolute bg-gray-600 w-[2px] h-[50%] top-[25%] left-[15%]"></div>
+                            <div class="absolute bg-gray-600 w-[2px] h-[50%] top-[25%] right-[15%]"></div>
+
+                            <div id="${player.id}-drop-${pComps[0].id}" data-target-id="${pComps[0].id}" data-owner="${player.id}" class="dropzone absolute top-[12%] left-[50%] transform -translate-x-1/2 w-12 h-12 md:w-14 md:h-14 bg-gray-800/80 rounded-xl flex items-center justify-center text-[9px] text-gray-400">
+                                ${pComps[0].name}
+                            </div>
+                            <div id="${player.id}-drop-${pComps[1].id}" data-target-id="${pComps[1].id}" data-owner="${player.id}" class="dropzone absolute bottom-[12%] left-[50%] transform -translate-x-1/2 w-12 h-12 md:w-14 md:h-14 bg-gray-800/80 rounded-xl flex items-center justify-center text-[9px] text-gray-400">
+                                ${pComps[1].name}
+                            </div>
+                        </div>
+                        <div class="flex gap-2 justify-center w-full">
+                    `;
+                }
+                shuffledDrags.forEach(comp => {
+                    html += `
+                        <div id="${player.id}-drag-${comp.id}" data-id="${comp.id}" data-owner="${player.id}" class="draggable relative w-12 h-12 md:w-16 md:h-16 glass-panel rounded-2xl flex items-center justify-center p-1 shadow-md border overflow-hidden" style="border-color: ${player.color};">
+                            ${renderComponentImage(comp.imgSrc, 45, 35)}
+                        </div>
+                    `;
+                });
+                html += `</div>`;
+            }
+            return html;
+        }
+
+        function loadLevel(index) {
+            if (index >= levelsData.length) { showEndScreen(); return; }
+            const level = levelsData[index];
+            document.getElementById('level-title').innerText = level.title;
+            document.getElementById('level-objective').innerText = level.objective;
+            
+            players.forEach(p => { p.itemsPlaced = 0; p.draggedEl = null; });
+            gameState.levelActive = true; updateTeamProgress();
+
+            document.getElementById('area-p1').innerHTML = generatePlayerBoard(players[0], level);
+            if (selectedPlayerCount >= 2) {
+                document.getElementById('area-p2').innerHTML = generatePlayerBoard(players[1], level);
+            }
+            if (selectedPlayerCount === 3) {
+                document.getElementById('area-p3').innerHTML = generatePlayerBoard(players[2], level);
+            }
+        }
+
+        function handlePointerDown(pIdx, x, y) {
+            if (!gameState.levelActive) return;
+            let p = players[pIdx];
+            const elements = document.elementsFromPoint(x, y);
+            const draggable = elements.find(el => el.classList.contains('draggable') && !el.dataset.locked && el.dataset.owner === p.id);
+            
+            if (draggable) {
+                playSound('grab'); p.draggedEl = draggable;
+                const rect = draggable.getBoundingClientRect();
+                p.dragOffset.x = arActive ? draggable.offsetWidth / 2 : (x - rect.left);
+                p.dragOffset.y = arActive ? draggable.offsetHeight / 2 : (y - rect.top);
+                
+                draggable.style.position = 'fixed'; draggable.style.zIndex = '1000';
+                draggable.style.boxShadow = `0 0 20px ${p.color}`; draggable.style.transform = 'scale(1.15)';
+                draggable.style.pointerEvents = 'none'; updateDraggedPosition(pIdx, x, y);
+            }
+        }
+
+        function handlePointerMove(pIdx, x, y) {
+            let p = players[pIdx]; p.x = x; p.y = y;
+            if (p.draggedEl && gameState.levelActive) {
+                updateDraggedPosition(pIdx, x, y);
+                const elements = document.elementsFromPoint(x, y);
+                const dropzone = elements.find(el => el.classList.contains('dropzone') && el.dataset.owner === p.id);
+                
+                document.querySelectorAll(`.dropzone[data-owner="${p.id}"]`).forEach(d => {
+                    if(!d.classList.contains('locked')) { d.style.borderColor = ''; d.style.boxShadow = ''; }
+                });
+                
+                if(dropzone && !dropzone.classList.contains('locked')) {
+                    dropzone.style.borderColor = p.color; dropzone.style.boxShadow = `0 0 15px ${p.color} inset`;
+                }
+            }
+        }
+
+        function handlePointerUp(pIdx) {
+            let p = players[pIdx];
+            if (p.draggedEl && gameState.levelActive) {
+                playSound('drop');
+                const elements = document.elementsFromPoint(p.x, p.y);
+                const dropzone = elements.find(el => el.classList.contains('dropzone') && el.dataset.owner === p.id);
+                
+                const el = p.draggedEl; el.style.pointerEvents = 'auto'; el.style.transform = 'scale(1)'; el.style.boxShadow = '';
+                document.querySelectorAll(`.dropzone[data-owner="${p.id}"]`).forEach(d => { d.style.borderColor = ''; d.style.boxShadow = ''; });
+                
+                if (dropzone && !dropzone.classList.contains('locked')) { checkMatch(el, dropzone, pIdx); }
+                el.style.zIndex = '30'; p.draggedEl = null;
+            }
+        }
+
+        function updateDraggedPosition(pIdx, px, py) {
+            let p = players[pIdx]; if(!p.draggedEl) return;
+            let newX = px - p.dragOffset.x; let newY = py - p.dragOffset.y;
+            
+            const colWidth = window.innerWidth / selectedPlayerCount;
+            const elWidth = p.draggedEl.offsetWidth; const elHeight = p.draggedEl.offsetHeight;
+            const minX = pIdx * colWidth + 4; const maxX = (pIdx + 1) * colWidth - elWidth - 4;
+
+            newX = Math.max(minX, Math.min(newX, maxX)); newY = Math.max(0, Math.min(newY, window.innerHeight - elHeight));
+            p.draggedEl.style.left = `${newX}px`; p.draggedEl.style.top = `${newY}px`; p.draggedEl.style.margin = '0'; 
+        }
+
+        function checkMatch(dragEl, dropEl, pIdx) {
+            const dragId = dragEl.dataset.id; const targetId = dropEl.dataset.targetId; let p = players[pIdx];
+
+            if (dragId === targetId) {
+                playSound('success'); updateScore(pIdx, 100); createParticles(p.x, p.y, p.color);
+                
+                const dropRect = dropEl.getBoundingClientRect();
+                dragEl.style.left = `${dropRect.left + (dropRect.width - dragEl.offsetWidth)/2}px`;
+                dragEl.style.top = `${dropRect.top + (dropRect.height - dragEl.offsetHeight)/2}px`;
+                
+                dropEl.innerHTML = ''; dropEl.classList.add('locked'); dragEl.dataset.locked = "true";
+                dragEl.style.background = `${p.color}35`; dragEl.style.borderColor = p.color;
+                p.itemsPlaced++; updateTeamProgress();
+
+                let activePlayers = players.slice(0, selectedPlayerCount);
+                let totalPlaced = activePlayers.reduce((sum, player) => sum + player.itemsPlaced, 0);
+                let targetTotal = selectedPlayerCount === 1 ? 4 : (selectedPlayerCount * 2);
+                
+                if (totalPlaced >= targetTotal) { levelCompleted(); }
+            } else {
+                playSound('fail'); updateScore(pIdx, -20); showToast(`${p.name} วางผิดคู่! (-20 แต้ม)`, 'error');
+                dragEl.classList.add('bg-red-500'); setTimeout(() => dragEl.classList.remove('bg-red-500'), 500);
+            }
+        }
+
+        async function startMediaPipe() {
+            document.getElementById('tracking-status').innerText = 'กำลังเปิดกล้อง...';
+            try {
+                const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+                hands.setOptions({ maxNumHands: selectedPlayerCount, modelComplexity: 1, minDetectionConfidence: 0.65, minTrackingConfidence: 0.65, selfieMode: false });
+                hands.onResults(onResults);
+                camera = new Camera(videoElement, { onFrame: async () => { await hands.send({image: videoElement}); }, width: 1280, height: 720 });
+                await camera.start();
+                arActive = true;
+                document.getElementById('tracking-status').innerText = `📷 AR Mode: พร้อมใช้งาน (${selectedPlayerCount} โซน)`;
+                document.getElementById('tracking-status').className = 'mt-1 text-center text-[10px] md:text-xs px-3 py-1 rounded-full bg-green-600 text-white shadow-lg';
+            } catch (err) {
+                console.error(err); arActive = false;
+                document.getElementById('tracking-status').innerText = '🖱️ สัมผัส/เมาส์ พร้อมใช้งาน';
+                document.getElementById('tracking-status').className = 'mt-1 text-center text-[10px] md:text-xs px-3 py-1 rounded-full bg-blue-600 text-white shadow-lg';
+            }
+        }
+
+        function onResults(results) {
+            let activeSides = new Array(selectedPlayerCount).fill(false);
+            if (results.multiHandLandmarks) {
+                results.multiHandLandmarks.forEach((landmarks) => {
+                    const videoRatio = 1280 / 720; const windowRatio = window.innerWidth / window.innerHeight;
+                    let drawWidth, drawHeight, offsetX, offsetY;
+                    
+                    if (windowRatio > videoRatio) {
+                        drawWidth = window.innerWidth; drawHeight = window.innerWidth / videoRatio;
+                        offsetX = 0; offsetY = -(drawHeight - window.innerHeight) / 2;
+                    } else {
+                        drawHeight = window.innerHeight; drawWidth = window.innerHeight * videoRatio;
+                        offsetX = -(drawWidth - window.innerWidth) / 2; offsetY = 0;
+                    }
+
+                    const indexTip = landmarks[8]; const thumbTip = landmarks[4];
+                    const pixelX = offsetX + ((1 - indexTip.x) * drawWidth); const pixelY = offsetY + (indexTip.y * drawHeight);
+                    const colWidth = window.innerWidth / selectedPlayerCount;
+                    let pIdx = Math.floor(pixelX / colWidth); pIdx = Math.min(selectedPlayerCount - 1, Math.max(0, pIdx));
+                    
+                    if(!activeSides[pIdx]) {
+                        activeSides[pIdx] = true; let p = players[pIdx];
+                        const dx = thumbTip.x - indexTip.x; const dy = thumbTip.y - indexTip.y;
+                        const distance = Math.sqrt(dx*dx + dy*dy);
+                        const currentlyPinched = distance < 0.055; 
+                        
+                        if (currentlyPinched && !p.isPinched) { p.isPinched = true; handlePointerDown(pIdx, pixelX, pixelY);
+                        } else if (currentlyPinched && p.isPinched) { handlePointerMove(pIdx, pixelX, pixelY);
+                        } else if (!currentlyPinched && p.isPinched) { p.isPinched = false; p.x = pixelX; p.y = pixelY; handlePointerUp(pIdx);
+                        } else { p.x = pixelX; p.y = pixelY; }
+                    }
+                });
+            }
+            for(let i = 0; i < selectedPlayerCount; i++) {
+                if(!activeSides[i] && players[i].isPinched) { players[i].isPinched = false; handlePointerUp(i); players[i].x = -100; 
+                } else if (!activeSides[i]) { players[i].x = -100; }
+            }
+        }
+
+        function getPlayerIdxByX(x) { return Math.min(selectedPlayerCount - 1, Math.max(0, Math.floor(x / (window.innerWidth / selectedPlayerCount)))); }
+        document.addEventListener('mousedown', (e) => { if(arActive) return; const pIdx = getPlayerIdxByX(e.clientX); players[pIdx].isPinched = true; handlePointerDown(pIdx, e.clientX, e.clientY); });
+        document.addEventListener('mousemove', (e) => { if(arActive) return; for(let i = 0; i < selectedPlayerCount; i++) if(players[i].isPinched) handlePointerMove(i, e.clientX, e.clientY); });
+        document.addEventListener('mouseup', () => { if(arActive) return; for(let i = 0; i < selectedPlayerCount; i++) if(players[i].isPinched) { players[i].isPinched = false; handlePointerUp(i); } });
+
+        document.addEventListener('touchstart', (e) => {
+            if(arActive) return;
+            for(let i = 0; i < e.changedTouches.length; i++) {
+                const t = e.changedTouches[i]; const pIdx = getPlayerIdxByX(t.clientX);
+                if(!players[pIdx].isPinched) { players[pIdx].isPinched = true; handlePointerDown(pIdx, t.clientX, t.clientY); }
+            }
+        }, {passive: false});
+        document.addEventListener('touchmove', (e) => {
+            if(arActive) return; e.preventDefault(); 
+            for(let i = 0; i < e.touches.length; i++) { const t = e.touches[i]; const pIdx = getPlayerIdxByX(t.clientX); if(players[pIdx].isPinched) handlePointerMove(pIdx, t.clientX, t.clientY); }
+        }, {passive: false});
+        document.addEventListener('touchend', (e) => {
+            if(arActive) return;
+            for(let i = 0; i < e.changedTouches.length; i++) { const t = e.changedTouches[i]; const pIdx = getPlayerIdxByX(t.clientX); players[pIdx].isPinched = false; handlePointerUp(pIdx); }
+        });
+
+        function drawLoop() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            if (arActive && videoElement.readyState === videoElement.HAVE_ENOUGH_DATA) {
+                const videoRatio = videoElement.videoWidth / videoElement.videoHeight;
+                const windowRatio = window.innerWidth / window.innerHeight;
+                let drawWidth, drawHeight, offsetX, offsetY;
+                if (windowRatio > videoRatio) { drawWidth = window.innerWidth; drawHeight = window.innerWidth / videoRatio; offsetX = 0; offsetY = -(drawHeight - window.innerHeight) / 2;
+                } else { drawHeight = window.innerHeight; drawWidth = window.innerHeight * videoRatio; offsetX = -(drawWidth - window.innerWidth) / 2; offsetY = 0; }
+                ctx.save(); ctx.translate(canvas.width, 0); ctx.scale(-1, 1);
+                ctx.drawImage(videoElement, -offsetX, offsetY, drawWidth, drawHeight); ctx.restore();
+                ctx.fillStyle = 'rgba(10, 10, 26, 0.45)'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+            }
+
+            for(let i = 0; i < selectedPlayerCount; i++) {
+                let p = players[i];
+                if(p.x > 0 && p.y > 0) { 
+                    ctx.beginPath(); ctx.arc(p.x, p.y, 14, 0, Math.PI * 2);
+                    ctx.fillStyle = p.isPinched ? `${p.color}aa` : `${p.color}40`; ctx.fill();
+                    ctx.strokeStyle = p.color; ctx.lineWidth = p.isPinched ? 4 : 2; ctx.stroke();
+                    if(!p.isPinched) { ctx.beginPath(); ctx.arc(p.x, p.y, 3, 0, Math.PI*2); ctx.fillStyle = 'white'; ctx.fill(); }
+                }
+            }
+
+            for (let i = particles.length - 1; i >= 0; i--) {
+                let p = particles[i]; p.x += p.vx; p.y += p.vy; p.life -= 0.025;
+                if (p.life <= 0) particles.splice(i, 1);
+                else { ctx.beginPath(); ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2); ctx.fillStyle = p.color; ctx.globalAlpha = p.life; ctx.fill(); ctx.globalAlpha = 1; }
+            }
+            requestAnimationFrame(drawLoop);
+        }
+
+        function createParticles(x, y, color, count = 25) {
+            for (let i = 0; i < count; i++) { particles.push({ x: x, y: y, vx: (Math.random() - 0.5) * 10, vy: (Math.random() - 0.5) * 10, life: 1, size: Math.random() * 4 + 2, color: color }); }
+        }
+
+        function selectPlayerMode(count) {
+            selectedPlayerCount = count;
+            const btn1 = document.getElementById('btn-select-1p');
+            const btn2 = document.getElementById('btn-select-2p');
+            const btn3 = document.getElementById('btn-select-3p');
+            const p1Card = document.getElementById('p1-avatar-card');
+            const p2Card = document.getElementById('p2-avatar-card');
+            const p3Card = document.getElementById('p3-avatar-card');
+            const avatarContainer = document.getElementById('avatar-container');
+            const p1Label = document.getElementById('p1-label-text');
+            const p2Label = document.getElementById('p2-label-text');
+
+            const inactiveStyle = "px-5 py-2.5 md:px-6 md:py-3 rounded-2xl glass-panel border-2 font-bold text-white text-xs md:text-sm hover:scale-105 transition-all flex items-center gap-2";
+            const activeStyle = "px-5 py-2.5 md:px-6 md:py-3 rounded-2xl glass-panel border-2 border-neonGreen font-bold text-white text-xs md:text-sm hover:scale-105 transition-all flex items-center gap-2 bg-neonGreen/20 shadow-[0_0_15px_rgba(57,255,20,0.4)]";
+
+            btn1.className = count === 1 ? activeStyle : `${inactiveStyle} border-p1Pink`;
+            btn2.className = count === 2 ? activeStyle : `${inactiveStyle} border-p2Cyan`;
+            btn3.className = count === 3 ? activeStyle : `${inactiveStyle} border-p3Gold`;
+
+            if (count === 1) {
+                p1Card.classList.remove('hidden'); p2Card.classList.add('hidden'); p3Card.classList.add('hidden');
+                avatarContainer.className = 'grid grid-cols-1 gap-3 md:gap-4 mb-6 max-w-xs mx-auto';
+                p1Label.innerText = 'ผู้เล่น 1 (หน้าจอเต็ม)';
+            } else if (count === 2) {
+                p1Card.classList.remove('hidden'); p2Card.classList.remove('hidden'); p3Card.classList.add('hidden');
+                avatarContainer.className = 'grid grid-cols-2 gap-3 md:gap-4 mb-6 max-w-md mx-auto';
+                p1Label.innerText = 'ผู้เล่น 1 (ฝั่งซ้าย)'; p2Label.innerText = 'ผู้เล่น 2 (ฝั่งขวา)';
+            } else {
+                p1Card.classList.remove('hidden'); p2Card.classList.remove('hidden'); p3Card.classList.remove('hidden');
+                avatarContainer.className = 'grid grid-cols-3 gap-3 md:gap-4 mb-6';
+                p1Label.innerText = 'ผู้เล่น 1 (ฝั่งซ้าย)'; p2Label.innerText = 'ผู้เล่น 2 (กลาง)';
+            }
+        }
+
+        function setupGameLayout() {
+            const area1 = document.getElementById('area-p1');
+            const area2 = document.getElementById('area-p2');
+            const area3 = document.getElementById('area-p3');
+            const div1 = document.getElementById('divider-1');
+            const div2 = document.getElementById('divider-2');
+            const hudP1 = document.getElementById('hud-p1-box');
+            const hudP2 = document.getElementById('hud-p2-box');
+            const hudP3 = document.getElementById('hud-p3-box');
+
+            if (selectedPlayerCount === 1) {
+                area1.className = 'w-full h-full p1-bg-tint flex flex-col items-center justify-center relative px-2 md:px-6';
+                area2.classList.add('hidden'); area3.classList.add('hidden');
+                div1.classList.add('hidden'); div2.classList.add('hidden');
+                hudP1.classList.remove('hidden'); hudP2.classList.add('hidden'); hudP3.classList.add('hidden');
+            } else if (selectedPlayerCount === 2) {
+                area1.className = 'w-1/2 h-full p1-bg-tint flex flex-col items-center justify-center relative px-1 md:px-4';
+                area2.className = 'w-1/2 h-full p2-bg-tint flex flex-col items-center justify-center relative px-1 md:px-4';
+                area2.classList.remove('hidden'); area3.classList.add('hidden');
+                div1.style.left = '50%'; div1.classList.remove('hidden'); div2.classList.add('hidden');
+                hudP1.classList.remove('hidden'); hudP2.classList.remove('hidden'); hudP3.classList.add('hidden');
+            } else {
+                area1.className = 'w-1/3 h-full p1-bg-tint flex flex-col items-center justify-center relative px-1 md:px-4';
+                area2.className = 'w-1/3 h-full p2-bg-tint flex flex-col items-center justify-center relative px-1 md:px-4';
+                area3.className = 'w-1/3 h-full p3-bg-tint flex flex-col items-center justify-center relative px-1 md:px-4';
+                area2.classList.remove('hidden'); area3.classList.remove('hidden');
+                div1.style.left = '33.333%'; div2.style.left = '66.666%';
+                div1.classList.remove('hidden'); div2.classList.remove('hidden');
+                hudP1.classList.remove('hidden'); hudP2.classList.remove('hidden'); hudP3.classList.remove('hidden');
+            }
+        }
+
+        function startGame() {
+            document.getElementById('start-screen').classList.add('hidden');
+            document.getElementById('hud').classList.remove('hidden');
+            document.getElementById('controls').classList.remove('hidden');
+            document.getElementById('game-area').classList.remove('hidden');
+            document.getElementById('game-area').classList.add('flex');
+            
+            setupGameLayout();
+            gameState.currentLevelIndex = 0; players.forEach(p => { p.score = 0; p.itemsPlaced = 0; });
+            updateScore(0, 0); updateScore(1, 0); updateScore(2, 0);
+            
+            gameState.startTime = Date.now();
+            if(gameState.timerInterval) clearInterval(gameState.timerInterval);
+            gameState.timerInterval = setInterval(() => {
+                if(gameState.levelActive) {
+                    gameState.elapsedTime = Math.floor((Date.now() - gameState.startTime) / 1000);
+                    document.getElementById('time-display').innerText = `⏱️ ${formatTime(gameState.elapsedTime)}`;
+                }
+            }, 1000);
+
+            startMediaPipe(); startBGM(); loadLevel(0);
+        }
+
+        function levelCompleted() {
+            playSound('win-round'); gameState.levelActive = false;
+            const currentLevel = levelsData[gameState.currentLevelIndex];
+            document.getElementById('summary-level-title').innerText = currentLevel.title;
+            document.getElementById('summary-content').innerHTML = currentLevel.summaryHtml;
+            const modal = document.getElementById('summary-modal');
+            modal.classList.remove('hidden'); setTimeout(() => modal.classList.replace('opacity-0', 'opacity-100'), 10);
+        }
+
+        document.getElementById('btn-next-level').addEventListener('click', () => {
+            const modal = document.getElementById('summary-modal');
+            modal.classList.replace('opacity-100', 'opacity-0');
+            setTimeout(() => {
+                modal.classList.add('hidden'); gameState.currentLevelIndex++;
+                if (gameState.currentLevelIndex >= levelsData.length) { showEndScreen(); } else { loadLevel(gameState.currentLevelIndex); }
+            }, 300);
+        });
+
+        function showEndScreen() {
+            clearInterval(gameState.timerInterval); gameState.levelActive = false;
+            document.getElementById('hud').classList.add('hidden'); document.getElementById('controls').classList.add('hidden'); document.getElementById('game-area').classList.add('hidden');
+            
+            let activePlayers = players.slice(0, selectedPlayerCount);
+            let sortedPlayers = [...activePlayers].sort((a, b) => b.score - a.score); let mvp = sortedPlayers[0];
+            
+            document.getElementById('mvp-name').innerText = `${mvp.name} (${mvp.score} คะแนน)`; document.getElementById('mvp-name').style.color = mvp.color;
+            document.getElementById('final-score-p1').innerText = players[0].score;
+            document.getElementById('final-score-p2').innerText = players[1].score;
+            document.getElementById('final-score-p3').innerText = players[2].score;
+
+            const podiumP2 = document.getElementById('podium-p2');
+            const podiumP3 = document.getElementById('podium-p3');
+            const podiumGrid = document.getElementById('podium-grid');
+
+            if (selectedPlayerCount === 1) {
+                podiumP2.classList.add('hidden'); podiumP3.classList.add('hidden');
+                podiumGrid.className = 'grid grid-cols-1 gap-4 mb-8 relative z-10 max-w-xs mx-auto';
+                document.getElementById('podium-p1-title').innerText = 'ผู้เล่น 1';
+            } else if (selectedPlayerCount === 2) {
+                podiumP2.classList.remove('hidden'); podiumP3.classList.add('hidden');
+                podiumGrid.className = 'grid grid-cols-2 gap-4 md:gap-6 mb-8 relative z-10 max-w-md mx-auto';
+                document.getElementById('podium-p1-title').innerText = 'Player 1';
+            } else {
+                podiumP2.classList.remove('hidden'); podiumP3.classList.remove('hidden');
+                podiumGrid.className = 'grid grid-cols-3 gap-3 md:gap-6 mb-8 relative z-10';
+                document.getElementById('podium-p1-title').innerText = 'Player 1';
+            }
+
+            let totalTeamScore = activePlayers.reduce((sum, p) => sum + p.score, 0);
+            document.getElementById('final-team-score').innerText = totalTeamScore;
+            document.getElementById('final-team-time').innerText = formatTime(gameState.elapsedTime);
+
+            const endScreen = document.getElementById('end-screen'); endScreen.classList.remove('hidden');
+            playSound('win-round'); createParticles(window.innerWidth/2, window.innerHeight/2, '#ffd700', 300);
+        }
+
+        document.getElementById('btn-start').addEventListener('click', startGame);
+        document.getElementById('btn-restart').addEventListener('click', () => { document.getElementById('end-screen').classList.add('hidden'); startGame(); });
+
+        canvas.width = window.innerWidth; canvas.height = window.innerHeight;
+        requestAnimationFrame(drawLoop);
+        document.body.addEventListener('touchmove', function(e) { e.preventDefault(); }, { passive: false });
+    </script>
+</body>
+</html>
